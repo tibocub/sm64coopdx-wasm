@@ -6,6 +6,7 @@
 #include "websocket.h"
 #include "../socket/socket.h" // NO_ERROR, SOCKET_ERROR
 #include "pc/debuglog.h"
+#include "pc/configfile.h"
 #include "pc/djui/djui.h"
 
 #define WS_HOST_PEER 0
@@ -35,6 +36,14 @@ static u32 sAddr[MAX_PLAYERS] = { 0 };
 // web_net_packet(peer, bytes, length) for each one that arrives. Peer 0 is the host, guests are 1, 2, ...
 EM_JS(void, web_net_send, (u32 peer, const u8* data, u32 length), {
     if (Module.netSend) { Module.netSend(peer, HEAPU8.slice(data, data + length)); }
+});
+
+// The page also does the lobby: it advertises the game while we host, and leaves its room when we stop.
+EM_JS(void, web_net_host, (u32 visibility, u32 maxPlayers, const char* name), {
+    if (Module.net) { Module.net.host(visibility, maxPlayers, UTF8ToString(name)); }
+});
+EM_JS(void, web_net_close, (void), {
+    if (Module.net) { Module.net.close(); }
 });
 
 static bool ws_queue_push(struct WsQueue* queue, u32 peer, const u8* data, u32 length) {
@@ -67,6 +76,8 @@ EMSCRIPTEN_KEEPALIVE void web_net_packet(u32 peer, const u8* data, u32 length) {
 static bool ns_websocket_initialize(enum NetworkType networkType, UNUSED bool reconnecting) {
     sSocketOpen = true;
     sSocketClosed = false;
+
+    if (networkType == NT_SERVER) { web_net_host(configLobbyVisibility, configAmountOfPlayers, configPlayerName); }
 
     if (networkType == NT_CLIENT) {
         // a client only ever talks to the host
@@ -158,7 +169,8 @@ static void ns_websocket_get_lobby_secret(char* destination, u32 destLength) {
     snprintf(destination, destLength, "%s", "");
 }
 
-static void ns_websocket_shutdown(UNUSED bool reconnecting) {
+static void ns_websocket_shutdown(bool reconnecting) {
+    if (!reconnecting) { web_net_close(); } // re-hosting and reconnecting stay in the room
     sSocketOpen = false;
     sSocketClosed = false;
     ws_queue_clear(&sRxQueue);

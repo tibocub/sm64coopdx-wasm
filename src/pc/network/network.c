@@ -3,6 +3,9 @@
 #include "websocket/websocket.h"
 #include <stdio.h>
 #include "network.h"
+#ifdef TARGET_WEB
+#include "pc/djui/djui_panel_web.h"
+#endif
 #include "object_fields.h"
 #include "game/level_update.h"
 #include "object_constants.h"
@@ -135,13 +138,6 @@ bool network_init(enum NetworkType inNetworkType, bool reconnecting) {
     crash_handler_init();
 
     // set server settings
-#ifdef TARGET_WEB
-    // The Activity always plays by stock rules: it has no host panel, so settings saved by an earlier
-    // build must not change them, including the player limit: rooms hold MAX_PLAYERS, the relay's cap too.
-    gServerSettings = (struct ServerSettings)SERVER_SETTINGS_DEFAULTS;
-    gServerSettings.maxPlayers = MAX_PLAYERS;
-    gServerSettings.skipIntro = gCLIOpts.skipIntro ? TRUE : FALSE; // ?args=--skip-intro, for tests
-#else
     gServerSettings.playerInteractions = configPlayerInteraction;
     gServerSettings.bouncyLevelBounds = configBouncyLevelBounds;
     gServerSettings.playerKnockbackStrength = configPlayerKnockbackStrength;
@@ -155,7 +151,6 @@ bool network_init(enum NetworkType inNetworkType, bool reconnecting) {
     gServerSettings.pauseAnywhere = configPauseAnywhere;
     gServerSettings.pvpType = configPvpType;
     gServerSettings.headlessServer = gCLIOpts.headless && (inNetworkType == NT_SERVER);
-#endif
 
     gNametagsSettings.showHealth = false;
     gNametagsSettings.showSelfTag = false;
@@ -578,6 +573,9 @@ void network_update_coopnet(void) {
 #endif
 
 void network_update(void) {
+#ifdef TARGET_WEB
+    djui_panel_web_update();
+#endif
     if (gNetworkStartupTimer > 0) {
         gNetworkStartupTimer--;
     }

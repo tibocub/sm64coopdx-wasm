@@ -65,6 +65,18 @@ static void djui_panel_host_password_text_change(UNUSED struct DjuiBase* caller)
 
 extern void djui_panel_do_host(bool reconnecting, bool playSound);
 static void djui_panel_host_do_host(struct DjuiBase* caller) {
+#ifdef TARGET_WEB
+    // no ports and no network system to pick: the page carries the packets
+    if (configAmountOfPlayers < 1 || configAmountOfPlayers > MAX_PLAYERS) { return; }
+    if (gNetworkType == NT_SERVER) {
+        network_rehost_begin();
+    } else {
+        network_reset_reconnect_and_rehost();
+        configNetworkSystem = NS_SOCKET;
+        djui_panel_do_host(false, true);
+    }
+    return;
+#endif
     if (!djui_panel_host_port_valid()) {
         djui_interactable_set_input_focus(&sInputboxPort->base);
         djui_inputbox_select_all(sInputboxPort);
@@ -95,6 +107,11 @@ void djui_panel_host_create(struct DjuiBase* caller) {
         false);
     struct DjuiBase* body = djui_three_panel_get_body(panel);
     {
+#ifdef TARGET_WEB
+        char* vChoices[] = { "Friends", "Public", "Invite only" };
+        if (configLobbyVisibility > 2) { configLobbyVisibility = 0; }
+        djui_selectionbox_create(body, "Visible to", vChoices, 3, &configLobbyVisibility, NULL);
+#else
         #ifdef COOPNET
         char* nChoices[] = { DLANG(HOST, DIRECT_CONNECTION), DLANG(HOST, COOPNET) };
         struct DjuiSelectionbox* selectionbox1 = djui_selectionbox_create(body, DLANG(HOST, NETWORK_SYSTEM), nChoices, 2, &configNetworkSystem, djui_panel_host_network_system_change);
@@ -164,6 +181,8 @@ void djui_panel_host_create(struct DjuiBase* caller) {
             }
 #endif
         }
+
+#endif
 
         struct DjuiRect* rect2 = djui_rect_container_create(body, 32);
         {

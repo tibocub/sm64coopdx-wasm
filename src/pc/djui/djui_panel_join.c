@@ -7,6 +7,9 @@
 #include "pc/network/network.h"
 #include "pc/utils/misc.h"
 #include "pc/update_checker.h"
+#ifdef TARGET_WEB
+#include "djui_panel_web.h"
+#endif
 
 #ifdef COOPNET
 static void djui_panel_join_public_lobbies(struct DjuiBase* caller) {
@@ -15,7 +18,9 @@ static void djui_panel_join_public_lobbies(struct DjuiBase* caller) {
 #endif
 
 void djui_panel_join_create(struct DjuiBase* caller) {
-#ifndef COOPNET
+#ifdef TARGET_WEB
+    djui_panel_web_lobbies_create(caller);
+#elif !defined(COOPNET)
     djui_panel_join_direct_create(caller);
 #else
     struct DjuiThreePanel* panel = djui_panel_menu_create(DLANG(JOIN, JOIN_TITLE), false);
