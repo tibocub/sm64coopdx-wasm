@@ -3,14 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <emscripten.h>
-#include <emscripten/websocket.h>
 #include "websocket.h"
 #include "../socket/socket.h" // NO_ERROR, SOCKET_ERROR
 #include "pc/debuglog.h"
 #include "pc/djui/djui.h"
 
 #define WS_HOST_PEER 0
-#define WS_HEADER_LENGTH 4
 #define WS_QUEUE_LENGTH 1024
 
 struct WsFrame {
@@ -25,29 +23,18 @@ struct WsQueue {
     u32 count;
 };
 
-static EMSCRIPTEN_WEBSOCKET_T sSocket = 0;
 static bool sSocketOpen = false;
 static bool sSocketClosed = false;
 
 // received frames, filled by the browser's callbacks and drained in update()
 static struct WsQueue sRxQueue = { 0 };
-// frames sent before the socket finished opening
-static struct WsQueue sTxQueue = { 0 };
-
 // addresses are (relay peer id + 1) so that 0 means "no address"
 static u32 sAddr[MAX_PLAYERS] = { 0 };
 
-// The page sets Module.relayUrl to the relay's /ws URL with the ticket from POST /api/session.
-// The ticket decides whether this player hosts, so the URL is the same for host and client.
-EM_JS(char*, ws_relay_url, (void), {
-    var url = Module.relayUrl
-           || (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
-    return stringToNewUTF8(url);
-});
-
-// Lets the page offer a reload when the relay drops us (the host left, or the network blipped).
-EM_JS(void, ws_notify_page_closed, (int code, const char* reason), {
-    if (typeof Module.onRelayClosed === 'function') { Module.onRelayClosed(code, UTF8ToString(reason)); }
+// The page (HyperBrowser) carries packets between players: Module.netSend(peer, bytes) goes out, and the page calls
+// web_net_packet(peer, bytes, length) for each one that arrives. Peer 0 is the host, guests are 1, 2, ...
+EM_JS(void, web_net_send, (u32 peer, const u8* data, u32 length), {
+    if (Module.netSend) { Module.netSend(peer, HEAPU8.slice(data, data + length)); }
 });
 
 static bool ws_queue_push(struct WsQueue* queue, u32 peer, const u8* data, u32 length) {
@@ -73,71 +60,13 @@ static void ws_queue_clear(struct WsQueue* queue) {
     queue->count = 0;
 }
 
-static int ws_send_frame(u32 peer, const u8* data, u16 length) {
-    u8 buffer[WS_HEADER_LENGTH + PACKET_LENGTH];
-    if (length > PACKET_LENGTH) { return SOCKET_ERROR; }
-    buffer[0] = peer & 0xFF;
-    buffer[1] = (peer >> 8) & 0xFF;
-    buffer[2] = (peer >> 16) & 0xFF;
-    buffer[3] = (peer >> 24) & 0xFF;
-    memcpy(&buffer[WS_HEADER_LENGTH], data, length);
-    EMSCRIPTEN_RESULT rc = emscripten_websocket_send_binary(sSocket, buffer, WS_HEADER_LENGTH + length);
-    if (rc != EMSCRIPTEN_RESULT_SUCCESS) {
-        LOG_ERROR("websocket send failed: %d", rc);
-        return SOCKET_ERROR;
-    }
-    return NO_ERROR;
-}
-
-static EM_BOOL ws_on_open(UNUSED int eventType, UNUSED const EmscriptenWebSocketOpenEvent* e, UNUSED void* userData) {
-    LOG_INFO("connected to relay");
-    sSocketOpen = true;
-    struct WsFrame* frame;
-    while ((frame = ws_queue_pop(&sTxQueue)) != NULL) {
-        ws_send_frame(frame->peer, frame->data, frame->length);
-    }
-    return EM_TRUE;
-}
-
-static EM_BOOL ws_on_message(UNUSED int eventType, const EmscriptenWebSocketMessageEvent* e, UNUSED void* userData) {
-    if (e->isText || e->numBytes <= WS_HEADER_LENGTH) { return EM_TRUE; }
-    u32 peer = (u32)e->data[0] | ((u32)e->data[1] << 8) | ((u32)e->data[2] << 16) | ((u32)e->data[3] << 24);
-    if (!ws_queue_push(&sRxQueue, peer, e->data + WS_HEADER_LENGTH, e->numBytes - WS_HEADER_LENGTH)) {
-        LOG_ERROR("dropped a websocket packet (%u bytes)", e->numBytes);
-    }
-    return EM_TRUE;
-}
-
-static EM_BOOL ws_on_close(UNUSED int eventType, const EmscriptenWebSocketCloseEvent* e, UNUSED void* userData) {
-    LOG_INFO("relay connection closed (%u: %s)", e->code, e->reason);
-    sSocketOpen = false;
-    sSocketClosed = true;
-    ws_notify_page_closed(e->code, e->reason);
-    return EM_TRUE;
+EMSCRIPTEN_KEEPALIVE void web_net_packet(u32 peer, const u8* data, u32 length) {
+    if (!ws_queue_push(&sRxQueue, peer, data, length)) { LOG_ERROR("dropped a packet (%u bytes)", length); }
 }
 
 static bool ns_websocket_initialize(enum NetworkType networkType, UNUSED bool reconnecting) {
-    if (!emscripten_websocket_is_supported()) { return false; }
-
-    char* url = ws_relay_url();
-    EmscriptenWebSocketCreateAttributes attributes;
-    emscripten_websocket_init_create_attributes(&attributes);
-    attributes.url = url;
-    attributes.createOnMainThread = EM_TRUE;
-    sSocket = emscripten_websocket_new(&attributes);
-    LOG_INFO("connecting to %s", url);
-    free(url);
-    if (sSocket <= 0) {
-        LOG_ERROR("could not create websocket: %d", sSocket);
-        sSocket = 0;
-        return false;
-    }
-
-    sSocketOpen = false;
+    sSocketOpen = true;
     sSocketClosed = false;
-    emscripten_websocket_set_onopen_callback(sSocket, NULL, ws_on_open);
-    emscripten_websocket_set_onmessage_callback(sSocket, NULL, ws_on_message);
-    emscripten_websocket_set_onclose_callback(sSocket, NULL, ws_on_close);
 
     if (networkType == NT_CLIENT) {
         // a client only ever talks to the host
@@ -202,7 +131,7 @@ static void ns_websocket_update(void) {
 
     if (sSocketClosed) {
         sSocketClosed = false;
-        djui_popup_create("Lost connection to the relay server.", 2);
+        djui_popup_create("Lost connection to the other players.", 2);
     }
 }
 
@@ -216,10 +145,9 @@ static int ns_websocket_send(u8 localIndex, void* address, u8* data, u16 dataLen
     if (localIndex == 0 && address != NULL) { addr = *(u32*)address; }
     if (addr == 0) { return SOCKET_ERROR; }
 
-    if (!sSocketOpen) {
-        return ws_queue_push(&sTxQueue, addr - 1, data, dataLength) ? NO_ERROR : SOCKET_ERROR;
-    }
-    return ws_send_frame(addr - 1, data, dataLength);
+    if (dataLength > PACKET_LENGTH) { return SOCKET_ERROR; }
+    web_net_send(addr - 1, data, dataLength);
+    return NO_ERROR;
 }
 
 static void ns_websocket_get_lobby_id(char* destination, u32 destLength) {
@@ -231,15 +159,9 @@ static void ns_websocket_get_lobby_secret(char* destination, u32 destLength) {
 }
 
 static void ns_websocket_shutdown(UNUSED bool reconnecting) {
-    if (sSocket > 0) {
-        emscripten_websocket_close(sSocket, 1000, "shutdown");
-        emscripten_websocket_delete(sSocket);
-    }
-    sSocket = 0;
     sSocketOpen = false;
     sSocketClosed = false;
     ws_queue_clear(&sRxQueue);
-    ws_queue_clear(&sTxQueue);
     memset(sAddr, 0, sizeof(sAddr));
     LOG_INFO("shutdown");
 }
@@ -258,7 +180,7 @@ struct NetworkSystem gNetworkSystemWebSocket = {
     .get_lobby_secret = ns_websocket_get_lobby_secret,
     .shutdown         = ns_websocket_shutdown,
     .requireServerBroadcast = true,
-    .name             = "WebSocket",
+    .name             = "HyperBrowser",
 };
 
 #endif // TARGET_WEB

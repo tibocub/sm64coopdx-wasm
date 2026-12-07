@@ -1012,7 +1012,7 @@ endif
 ifeq ($(TARGET_WEB),1)
   LDFLAGS := $(OPT_FLAGS) -sUSE_SDL=2 -sUSE_ZLIB=1 -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=2 \
     -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=1GB $(EXTRA_WEB_LDFLAGS) -sSTACK_SIZE=4MB -sFORCE_FILESYSTEM=1 \
-    -sEXPORTED_RUNTIME_METHODS=FS,callMain,UTF8ToString -sEXIT_RUNTIME=0 -lidbfs.js -lwebsocket.js \
+    -sEXPORTED_RUNTIME_METHODS=FS,callMain,UTF8ToString,IDBFS,ccall -sEXIT_RUNTIME=0 -lidbfs.js -lwebsocket.js \
     -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=131072 -sINVOKE_RUN=0 \
     --preload-file lang@/app/lang --preload-file dynos@/app/dynos --preload-file palettes@/app/palettes \
     -Llib/lua/web -llua53
